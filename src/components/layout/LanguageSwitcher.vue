@@ -66,7 +66,10 @@ function switchLocale(code: LocaleCode) {
   // 用 View Transition 讓全頁文字以淡入淡出交接，避免瞬間硬跳；
   // 瀏覽器不支援或使用者要求減少動態時，直接切換。
   if (!reduceMotion && typeof document.startViewTransition === 'function') {
-    document.startViewTransition(() => applyLocale(code))
+    const transition = document.startViewTransition(() => applyLocale(code))
+    // 快速連續切換時，新的 transition 會中止前一個，前一個的 ready 會以 AbortError reject；
+    // 語言本身仍會由 callback 正常套用，這裡吞掉以免出現 uncaught exception。
+    transition.ready.catch(() => {})
   } else {
     applyLocale(code)
   }

@@ -30,7 +30,18 @@ function splitIntoChars(el: HTMLElement): HTMLElement[] {
 let cursorMoveHandler: ((e: MouseEvent) => void) | null = null
 const cursorHoverTargets: Array<[HTMLElement, EventListener, EventListener]> = []
 
-function initAnimations() {
+// ── 生命週期旗標 ──
+let animationsReady = false // initAnimations() 首次執行完成後才處理語言切換
+let isUnmounted = false // async 流程在 await 之後用來判斷元件是否已卸載
+let rebuildId = 0 // 連續快速切換語言時，只讓最後一次重建生效
+let pendingScrollProgress: number | null = null // 重建前的捲動進度（0~1）
+
+function getScrollProgress(): number {
+  const max = document.documentElement.scrollHeight - window.innerHeight
+  return max > 0 ? window.scrollY / max : 0
+}
+
+function initAnimations({ playIntro = true }: { playIntro?: boolean } = {}) {
   if (!pageRef.value) return
 
   ctx = gsap.context(() => {
@@ -46,8 +57,8 @@ function initAnimations() {
       },
     })
 
-    // ── Logo Intro：彈跳旋轉 + 模糊淡入 ──
-    gsap.timeline()
+    // ── Logo Intro：彈跳旋轉 + 模糊淡入（只在首次進入頁面時播放，切換語言重建時略過）──
+    if (playIntro) gsap.timeline()
       .from('.intro-logo', {
         scale: 0.3,
         opacity: 0,
@@ -306,6 +317,41 @@ function initAnimations() {
   }, pageRef.value)
 }
 
+// 切換語言時，文案長度改變 → 各區塊高度改變，
+// 而且 splitIntoChars() 產生的 <span> 會被 Vue 重新渲染的文字節點覆蓋，
+// 導致逐字動畫的目標消失、pin 住的段落位置全部錯位。
+// 因此語言一變就整組動畫重建，並重新計算 ScrollTrigger 的座標。
+//
+// watcher 必須在 setup 頂層註冊（而非 async onMounted 的 await 之後），
+// 才會綁定到元件實例、在 unmount 時自動停止，也不會漏掉初始化期間的語言變更。
+watch(locale, async () => {
+  // 尚未初始化：onMounted 會在 nextTick 之後以最新文案初始化，這裡不需處理
+  if (!animationsReady) return
+
+  const id = ++rebuildId
+  // revert 會移除 pin-spacer 使頁面高度縮短、scrollY 被瀏覽器夾住，
+  // 所以先記下捲動進度；連續切換時保留第一次（revert 前）的值
+  if (ctx) {
+    pendingScrollProgress = getScrollProgress()
+    ctx.revert()
+    ctx = null
+  }
+
+  await nextTick()
+  if (isUnmounted || id !== rebuildId) return
+
+  initAnimations({ playIntro: false })
+  ScrollTrigger.refresh()
+
+  // 依比例還原捲動位置（新語言的頁面總高度可能略有不同）
+  if (pendingScrollProgress !== null) {
+    const max = document.documentElement.scrollHeight - window.innerHeight
+    window.scrollTo({ top: pendingScrollProgress * max, behavior: 'instant' })
+    pendingScrollProgress = null
+    ScrollTrigger.update()
+  }
+})
+
 onMounted(async () => {
   await nextTick()
 
@@ -319,21 +365,14 @@ onMounted(async () => {
       }),
   )
   await Promise.all(promises)
+  // 等圖片期間若切換過語言，先讓 Vue 把新文案渲染進 DOM，再做逐字拆分
+  await nextTick()
+  // 圖片載入期間使用者可能已離開頁面
+  if (isUnmounted) return
 
   initAnimations()
   ScrollTrigger.refresh()
-
-  // 切換語言時，文案長度改變 → 各區塊高度改變，
-  // 而且 splitIntoChars() 產生的 <span> 會被 Vue 重新渲染的文字節點覆蓋，
-  // 導致逐字動畫的目標消失、pin 住的段落位置全部錯位。
-  // 因此語言一變就整組動畫重建，並重新計算 ScrollTrigger 的座標。
-  watch(locale, async () => {
-    ctx?.revert()
-    ctx = null
-    await nextTick()
-    initAnimations()
-    ScrollTrigger.refresh()
-  })
+  animationsReady = true
 
   // ── 自訂游標：僅在有精細指標裝置（滑鼠）時啟用 ──
   if (window.matchMedia('(pointer: fine)').matches) {
@@ -367,7 +406,9 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  isUnmounted = true
   ctx?.revert()
+  ctx = null
 
   if (cursorMoveHandler) {
     document.removeEventListener('mousemove', cursorMoveHandler)
