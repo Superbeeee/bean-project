@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, watch, onUnmounted, nextTick } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useFirebaseAuth } from '@/composables/useFirebaseAuth'
+import { useClickOutside } from '@/composables/useClickOutside'
 
 const { t } = useI18n()
 
@@ -15,27 +16,8 @@ const { logout } = useFirebaseAuth()
 const dropdownOpen = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
 
-// 點到元件外部時關閉下拉選單。
-// 使用 nextTick 確保開啟當下的點擊事件冒泡完成後再掛上監聽器，
-// 避免同一次點擊立即又關閉選單。
-function onDocumentClick(e: MouseEvent) {
-  if (rootRef.value && !rootRef.value.contains(e.target as Node)) {
-    dropdownOpen.value = false
-  }
-}
-
-watch(dropdownOpen, async (isOpen) => {
-  if (isOpen) {
-    await nextTick()
-    document.addEventListener('click', onDocumentClick)
-  } else {
-    document.removeEventListener('click', onDocumentClick)
-  }
-})
-
-onUnmounted(() => {
-  document.removeEventListener('click', onDocumentClick)
-})
+// 點到元件外部時關閉下拉選單
+useClickOutside(rootRef, dropdownOpen)
 
 async function handleLogout() {
   await logout()

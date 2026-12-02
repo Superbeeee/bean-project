@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SUPPORTED_LOCALES, applyDocumentLang, type LocaleCode } from '@/i18n'
+import { useClickOutside } from '@/composables/useClickOutside'
 
 const props = withDefaults(
   defineProps<{
@@ -21,33 +22,8 @@ const current = computed(
   () => SUPPORTED_LOCALES.find((l) => l.code === locale.value) ?? SUPPORTED_LOCALES[0],
 )
 
-// 點到元件外部時關閉下拉選單（與 AuthDropdown 相同做法，
-// 用 nextTick 避開開啟當下那次點擊的冒泡）
-function onDocumentClick(e: MouseEvent) {
-  if (rootRef.value && !rootRef.value.contains(e.target as Node)) {
-    open.value = false
-  }
-}
-
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') open.value = false
-}
-
-watch(open, async (isOpen) => {
-  if (isOpen) {
-    await nextTick()
-    document.addEventListener('click', onDocumentClick)
-    document.addEventListener('keydown', onKeydown)
-  } else {
-    document.removeEventListener('click', onDocumentClick)
-    document.removeEventListener('keydown', onKeydown)
-  }
-})
-
-onUnmounted(() => {
-  document.removeEventListener('click', onDocumentClick)
-  document.removeEventListener('keydown', onKeydown)
-})
+// 點到元件外部或按 Esc 時關閉下拉選單
+useClickOutside(rootRef, open, { closeOnEscape: true })
 
 async function applyLocale(code: LocaleCode) {
   locale.value = code
