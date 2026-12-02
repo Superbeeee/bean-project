@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SUPPORTED_LOCALES, applyDocumentLang, type LocaleCode } from '@/i18n'
 import { useClickOutside } from '@/composables/useClickOutside'
@@ -22,8 +22,18 @@ const current = computed(
   () => SUPPORTED_LOCALES.find((l) => l.code === locale.value) ?? SUPPORTED_LOCALES[0],
 )
 
+const triggerRef = ref<HTMLButtonElement | null>(null)
+// 同一頁可能同時有 header 與側邊選單兩個實例，id 必須唯一
+const menuId = useId()
+
 // 點到元件外部或按 Esc 時關閉下拉選單
 useClickOutside(rootRef, open, { closeOnEscape: true })
+
+// 選單內的按鈕會隨 v-if 移除，關閉時把 focus 還給觸發按鈕，避免 focus 掉回 body
+function closeAndFocusTrigger() {
+  open.value = false
+  triggerRef.value?.focus()
+}
 
 async function applyLocale(code: LocaleCode) {
   locale.value = code
@@ -34,7 +44,7 @@ async function applyLocale(code: LocaleCode) {
 }
 
 function switchLocale(code: LocaleCode) {
-  open.value = false
+  closeAndFocusTrigger()
   if (code === locale.value) return
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -56,6 +66,7 @@ function switchLocale(code: LocaleCode) {
   <div ref="rootRef" class="relative">
     <!-- 收合狀態：只顯示目前語言 -->
     <button
+      ref="triggerRef"
       type="button"
       class="flex h-[30px] w-[30px] items-center justify-center rounded-full border text-[13px] leading-none transition-colors duration-300"
       :class="
@@ -65,7 +76,7 @@ function switchLocale(code: LocaleCode) {
       "
       :aria-label="current.name"
       :aria-expanded="open"
-      aria-haspopup="listbox"
+      :aria-controls="menuId"
       @click="open = !open"
     >
       {{ current.label }}
@@ -74,19 +85,21 @@ function switchLocale(code: LocaleCode) {
     <!-- 展開狀態 -->
     <!-- 進場用 CSS keyframes 而非 <Transition>：切換語言時會啟動 View Transition，
          期間畫面凍結會讓 Vue 等不到 transitionend，面板會卡在 DOM 裡擋住點擊 -->
+    <!-- 採 disclosure 模式（按鈕 + aria-expanded 控制一組一般按鈕），
+         不用 listbox 語意，因為 listbox 需要方向鍵等完整鍵盤行為 -->
     <ul
       v-if="open"
+      :id="menuId"
       class="lang-dropdown absolute top-10 z-50 w-36 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
       :class="align === 'left' ? 'left-0' : 'right-0'"
-      role="listbox"
+      @keydown.esc="closeAndFocusTrigger"
     >
       <li v-for="l in SUPPORTED_LOCALES" :key="l.code">
         <button
           type="button"
           class="flex w-full items-center justify-between px-4 py-2 text-left text-sm transition-colors hover:bg-gray-50"
           :class="locale === l.code ? 'font-bold text-primary' : 'text-gray-600'"
-          role="option"
-          :aria-selected="locale === l.code"
+          :aria-current="locale === l.code ? 'true' : undefined"
           @click="switchLocale(l.code)"
         >
           <span>{{ l.name }}</span>
